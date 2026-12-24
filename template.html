@@ -1671,9 +1671,15 @@
         <div class="ni-stage-inj-body" id="ni-stage-inj-body">
           <div class="ni-hint-box"><i class="ti ti-info-circle"></i>已向量＋开启 → 向量召回；未向量＋开启 → 按「未向量注入」整段；关闭 → 跳过。</div>
 
+          <div class="ni-seg ni-inj-subseg" data-ni-inj-tab-group="stage-inj" role="tablist" aria-label="注入策略分组">
+            <button type="button" class="ni-seg-btn on" data-ni-inj-tab="scope" role="tab" aria-selected="true">启用与范围</button>
+            <button type="button" class="ni-seg-btn" data-ni-inj-tab="future" role="tab" aria-selected="false">预告与屏蔽</button>
+            <button type="button" class="ni-seg-btn" data-ni-inj-tab="progress" role="tab" aria-selected="false">锚点与沙盘</button>
+          </div>
+
           <div class="ni-inj-grid">
 
-            <div class="ni-inj-group">
+            <div class="ni-inj-group" data-ni-inj-pane="scope">
               <div class="ni-inj-head"><i class="ti ti-list-check"></i><span class="ni-inj-title">阶段启用</span></div>
               <p class="ni-inj-sub">关掉的阶段不参与召回，也不进直注</p>
               <div class="ni-inj-actions ni-stage-bulk-row">
@@ -1683,7 +1689,7 @@
               </div>
             </div>
 
-            <div class="ni-inj-group">
+            <div class="ni-inj-group" data-ni-inj-pane="scope">
               <div class="ni-inj-head"><i class="ti ti-arrow-bar-to-down"></i><span class="ni-inj-title">注入范围</span></div>
               <p class="ni-inj-sub">当前阶段要不要整段交给 AI</p>
               <div class="ni-stage-inj-mode-wrap">
@@ -1702,7 +1708,7 @@
               <div class="ni-stage-full-inject-note" id="ni-stage-full-inject-note"></div>
             </div>
 
-            <div class="ni-inj-group">
+            <div class="ni-inj-group" data-ni-inj-pane="future" hidden>
               <div class="ni-inj-head"><i class="ti ti-fast-forward"></i><span class="ni-inj-title">提前预告</span></div>
               <p class="ni-inj-sub">让 AI 知道后面会发生什么，好提前埋伏笔</p>
               <button class="ni-inj-toggle off" id="ni-stage-future-inject" role="switch" aria-checked="false" title="未来剧情预告：把「当前阶段剩下的节点」（全部优先）和「之后若干阶段」的剧情提前注入，让 AI 知道后面会发生什么，提前埋伏笔、把关键事件自然带出来。">
@@ -1737,7 +1743,7 @@
               <div class="ni-stage-future-note" id="ni-stage-future-note"></div>
             </div>
 
-            <div class="ni-inj-group">
+            <div class="ni-inj-group" data-ni-inj-pane="future" hidden>
               <div class="ni-inj-head"><i class="ti ti-eye-off"></i><span class="ni-inj-title">召回屏蔽</span></div>
               <p class="ni-inj-sub">屏蔽过的阶段不进召回与阶段直注</p>
               <div class="ni-inj-actions ni-stage-block-bar">
@@ -1748,7 +1754,7 @@
               <div class="ni-stage-block-hint" id="ni-stage-block-hint"></div>
             </div>
 
-            <div class="ni-inj-group ni-budget-card">
+            <div class="ni-inj-group ni-budget-card" data-ni-inj-pane="progress" hidden>
               <div class="ni-inj-head"><i class="ti ti-scale"></i><span class="ni-inj-title">预算沙盘</span></div>
               <p class="ni-inj-sub">拖一下看 token 缩到多少会先掉哪个阶段，只算不发请求</p>
               <div class="ni-budget-row">
@@ -1758,7 +1764,7 @@
               <div class="ni-budget-out" id="ni-budget-out"><span class="ni-budget-empty">拖动滑条开始估算</span></div>
             </div>
 
-            <div class="ni-inj-group">
+            <div class="ni-inj-group" data-ni-inj-pane="progress" hidden>
               <div class="ni-inj-head"><i class="ti ti-map-pin"></i><span class="ni-inj-title">进度锚点</span></div>
               <p class="ni-inj-sub">你演到哪了：决定直注取哪一段、预告从哪开始</p>
               <div class="ni-stage-progress-row" id="ni-stage-progress-row">

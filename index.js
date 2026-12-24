@@ -7416,6 +7416,19 @@ $app.on('click', '#ni-inj-preview-open', (ev) => {
         niRefreshFidelityUI();
     });
 
+    // 阶段页「注入策略」内部 3 段式切换（每次只展开 2 张卡，高度立减 65%）
+    $app.on('click', '.ni-seg[data-ni-inj-tab-group] .ni-seg-btn', function() {
+        const $btn = jQuery(this);
+        const tab = $btn.attr('data-ni-inj-tab');
+        const $bar = $btn.closest('.ni-seg[data-ni-inj-tab-group]');
+        const $body = $bar.closest('#ni-stage-inj-body');
+        $bar.find('.ni-seg-btn').removeClass('on').attr('aria-selected', 'false');
+        $btn.addClass('on').attr('aria-selected', 'true');
+        $body.find('[data-ni-inj-pane]').each(function() {
+            this.hidden = jQuery(this).attr('data-ni-inj-pane') !== tab;
+        });
+    });
+
     function niBindCapsuleToggle(toggleSel, bodySel, onOpen = null) {
         $app.on('click', toggleSel, function() {
             const body = q(bodySel);

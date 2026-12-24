@@ -5731,3 +5731,139 @@ mark.ni-hl {
     display: none;
   }
 }
+
+/* ============================================================
+   阶段页极简视觉减负（头部排版、策略子分段、工具栏与卡片去噪）
+   ============================================================ */
+#ni-pg-stage #ni-stage-card-title {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 0.5px solid var(--color-border-tertiary, rgba(0, 0, 0, .07));
+}
+#ni-pg-stage .ni-stage-gen-btns {
+  gap: 5px;
+}
+#ni-pg-stage #ni-btn-gen-stages {
+  background: transparent;
+  border: 0.5px solid var(--color-border-secondary, rgba(0, 0, 0, .14));
+  color: var(--color-text-secondary);
+}
+#ni-pg-stage #ni-btn-gen-stages:hover {
+  background: var(--color-background-secondary);
+  color: var(--color-text-primary);
+}
+#ni-pg-stage .ni-stage-inj-bar {
+  margin: 4px 0 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--color-background-secondary, #F7F7F8);
+  border: 0.5px solid var(--color-border-tertiary, rgba(0, 0, 0, .08));
+}
+.ni-inj-subseg {
+  display: flex;
+  width: 100%;
+  margin: 8px 0 8px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 0.5px solid var(--color-border-tertiary, rgba(0, 0, 0, .08));
+  background: var(--color-background-secondary, #F5F5F7);
+  box-sizing: border-box;
+}
+.ni-inj-subseg .ni-seg-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 0 !important;
+  border-radius: 7px;
+}
+#ni-stage-inj-body .ni-inj-grid [data-ni-inj-pane][hidden] {
+  display: none !important;
+}
+#ni-stage-inj-body .ni-inj-group {
+  border-radius: 10px;
+  border: 0.5px solid var(--color-border-tertiary, rgba(0, 0, 0, .07));
+  background: var(--color-background-secondary, #F8F8FA);
+  box-shadow: none;
+}
+#ni-stage-inj-body > .ni-hint-box {
+  margin: 6px 0 2px;
+  padding: 6px 9px;
+  font-size: 11px;
+  opacity: 0.8;
+  background: transparent;
+  border: none;
+}
+
+/* 工具栏紧凑干净：列表态隐藏时间线说明行，搜索+视图切换同排 */
+#ni-pg-stage .ni-stage-toolbar {
+  gap: 6px 8px;
+  margin: 10px 0 10px;
+}
+#ni-pg-stage .ni-stage-toolbar .ni-stage-view-hint {
+  display: none;
+}
+#ni-pg-stage .ni-stage-toolbar:has(#ni-stage-view-timeline.on) .ni-stage-view-hint {
+  display: block;
+}
+#ni-pg-stage .ni-stage-pagination {
+  font-size: 11px;
+  opacity: 0.85;
+}
+#ni-pg-stage .ni-stage-pagination .ni-pagination-size {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+/* 阶段列表卡片：呼吸留白、2行概括限高、未屏蔽时召回屏蔽条降噪 */
+#ni-stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#ni-stage-list .ni-stage-item {
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0;
+  border: 0.5px solid var(--color-border-tertiary, rgba(0, 0, 0, .08));
+  background: var(--color-background-primary);
+  transition: border-color .15s, background .15s;
+}
+#ni-stage-list .ni-stage-item:hover {
+  border-color: var(--ni-primary-border, rgba(160, 68, 94, .32));
+}
+#ni-stage-list .ni-stage-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.5;
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+}
+#ni-stage-list .ni-stage-summary-empty {
+  font-size: 11px;
+  opacity: 0.5;
+  margin-top: 2px;
+}
+#ni-stage-list .ni-stage-block-row {
+  background: transparent;
+  padding: 3px 0 0;
+  margin: 6px 0 0;
+  border-top: 0.5px dashed var(--color-border-tertiary, rgba(0, 0, 0, .08));
+  opacity: 0.48;
+  transition: opacity .15s;
+}
+#ni-stage-list .ni-stage-item:hover .ni-stage-block-row,
+#ni-stage-list .ni-stage-block-row[data-block-mode="1"],
+#ni-stage-list .ni-stage-block-row:has(.ni-block-badge:not(.off)) {
+  opacity: 1;
+}
+#ni-stage-list .ni-stage-block-row .ni-block-btn {
+  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
