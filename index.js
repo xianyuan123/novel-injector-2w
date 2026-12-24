@@ -331,8 +331,8 @@ const DEFAULT_SETTINGS = {
     vecKey: '',
     vecUrl: 'https://api.openai.com/v1',
     vecModel: 'text-embedding-3-large',
-    // 向量块注入设置
-    injDepth: 4,
+    // 向量块注入设置（KV Cache 友好：动态召回靠近对话尾部，不击穿前文前缀缓存）
+    injDepth: 1,
     vecInjPos: 1,   // 0=主提示后 1=聊天内 2=主提示前
     vecInjRole: 0,  // 0=system 1=user 2=assistant
     recallTopK: 30,
@@ -355,9 +355,9 @@ const DEFAULT_SETTINGS = {
     charAutoSleepEnabled: true, // 开启阶段时自动休眠本阶段正文未出现的角色人设
     charPageSize: NI_STAGE_PAGE_SIZE_DEFAULT,
     plotPageSize: NI_PLOT_PAGE_SIZE_DEFAULT,
-    // 阶段剧情注入设置
+    // 阶段剧情注入设置（KV Cache 友好：靠近对话尾部）
     plotInjPos: 1,   // 默认聊天内
-    plotInjDepth: 4,
+    plotInjDepth: 1,
     plotInjRole: 0,
     plotInjMaxTokens: NI_RAW_INJECTION_MAX_TOKENS_DEFAULT,
     stagePageSize: NI_STAGE_PAGE_SIZE_DEFAULT,
@@ -366,10 +366,10 @@ const DEFAULT_SETTINGS = {
     novelLibraryPageSize: NI_NOVEL_LIBRARY_PAGE_SIZE_DEFAULT,
     transBookStagePageSize: NI_TRANSBOOK_STAGE_PAGE_SIZE,
     transBookNodePageSize: NI_STAGE_PAGE_SIZE_DEFAULT,
-    // 偏差注入设置
+    // 偏差注入设置（KV Cache 友好：动态偏差放聊天内近尾，不再每次更新击穿 messages[0] 前缀缓存）
     devPrompt: DEV_PROMPT,
-    devInjPos: 2,    // 默认主提示前，作为分支现实约束
-    devInjDepth: 0,
+    devInjPos: 1,    // 默认聊天内，作为高优分支现实约束
+    devInjDepth: 1,
     devInjRole: 0,
     devAutoUpdateEnabled: false,
     devAutoUpdateEvery: 10,
@@ -953,6 +953,19 @@ function niSaveSettings({ scheduleAutosave = true } = {}) {
     cfg.styleMode     = q('#ni-style-mode')?.value                 ?? DEFAULT_SETTINGS.styleMode;
     cfg.autoSaveEnabled = q('#ni-autosave-chk')?.checked ?? (cfg.autoSaveEnabled ?? DEFAULT_SETTINGS.autoSaveEnabled);
 
+    // 穿书字段（原尾部猴子补丁合并回主函数，确保本地调用也完整落盘）
+    if (cfg.pluginEnabled !== false) {
+        cfg.transBookMode = document.getElementById('ni-tb-chk')?.checked ?? cfg.transBookMode;
+    }
+    cfg.tbAdvancePrompt    = document.getElementById('ni-tb-advance-prompt')?.value    || cfg.tbAdvancePrompt;
+    cfg.tbInferPrompt      = document.getElementById('ni-tb-infer-prompt')?.value      || cfg.tbInferPrompt;
+    cfg.tbOngoingPrompt    = document.getElementById('ni-tb-ongoing-prompt')?.value    || cfg.tbOngoingPrompt;
+    cfg.tbDisplayStatusbar = document.getElementById('ni-tb-display-statusbar')?.checked ?? cfg.tbDisplayStatusbar;
+    cfg.tbDisplayPopup     = document.getElementById('ni-tb-display-popup')?.checked     ?? cfg.tbDisplayPopup;
+    cfg.tbLightRecallMode  = document.getElementById('ni-tb-light-recall-mode')?.checked ?? cfg.tbLightRecallMode;
+    cfg.tbImmersionMode    = document.getElementById('ni-tb-immersion-mode')?.checked    ?? cfg.tbImmersionMode;
+    cfg.tbImmersionPrompt  = document.getElementById('ni-tb-immersion-prompt')?.value    || cfg.tbImmersionPrompt || TB_DEFAULT_IMMERSION_PROMPT;
+
     saveSettingsDebounced();
     if (scheduleAutosave) niAutosave?.schedule();
 }
@@ -1326,6 +1339,25 @@ function syncSettingsToUI() {
     const globalTailPtEl = q('#ni-global-tail-pt-content');
     if (globalTailPtEl) globalTailPtEl.value = cfg.globalTailPrompt ?? GLOBAL_TAIL_PROMPT;
     niSyncGlobalPromptSourceUI(cfg);
+    // 穿书字段同步（原尾部猴子补丁合并回主函数）
+    const tbChk = document.getElementById('ni-tb-chk');
+    if (tbChk) niSyncTransBookToggleUI();
+    const tbAdvEl = document.getElementById('ni-tb-advance-prompt');
+    if (tbAdvEl) tbAdvEl.value = cfg.tbAdvancePrompt || TB_DEFAULT_ADVANCE_PROMPT;
+    const tbInferEl = document.getElementById('ni-tb-infer-prompt');
+    if (tbInferEl) tbInferEl.value = cfg.tbInferPrompt || TB_DEFAULT_INFER_PROMPT;
+    const tbOngoingEl = document.getElementById('ni-tb-ongoing-prompt');
+    if (tbOngoingEl) tbOngoingEl.value = cfg.tbOngoingPrompt || TB_DEFAULT_ONGOING_PROMPT;
+    const tbStatusbarChk = document.getElementById('ni-tb-display-statusbar');
+    if (tbStatusbarChk) tbStatusbarChk.checked = !!cfg.tbDisplayStatusbar;
+    const tbPopupChk = document.getElementById('ni-tb-display-popup');
+    if (tbPopupChk) tbPopupChk.checked = !!cfg.tbDisplayPopup;
+    const tbLightChk = document.getElementById('ni-tb-light-recall-mode');
+    if (tbLightChk) tbLightChk.checked = !!cfg.tbLightRecallMode;
+    const tbImmChk = document.getElementById('ni-tb-immersion-mode');
+    if (tbImmChk) tbImmChk.checked = !!cfg.tbImmersionMode;
+    const tbImmEl = document.getElementById('ni-tb-immersion-prompt');
+    if (tbImmEl) tbImmEl.value = cfg.tbImmersionPrompt || TB_DEFAULT_IMMERSION_PROMPT;
     try {
         niUpdateProgressAnchorUI();
     } catch (e) {
@@ -4115,6 +4147,10 @@ async function niRunOffscreenSimulation({ reason = 'manual', silent = false } = 
 
     _niOffscreenBusy = true;
     try {
+        const devSummary = niGetDeviationGuideText({ preferUI: true }).trim();
+        const exitedCharacters = (S.characters || [])
+            .filter(c => c?.name && niIsCharExited(c, ctx.curStageIdx || 0))
+            .map(c => c.name);
         const messages = niBuildOffscreenMessages({
             pov: niGetOffscreenPov(cfg),
             stageTitle: ctx.stageTitle,
@@ -4122,6 +4158,8 @@ async function niRunOffscreenSimulation({ reason = 'manual', silent = false } = 
             nodeText: ctx.curNode.body || ctx.curNode.text || '',
             recentChat: niCollectOffscreenChat(),
             existingThreads: state.threads || [],
+            deviationSummary: devSummary,
+            exitedCharacters,
         });
         const apiUrl = String(cfg.tbOffscreenApiUrl || '').trim();
         let raw = '';
@@ -4133,6 +4171,7 @@ async function niRunOffscreenSimulation({ reason = 'manual', silent = false } = 
                 messages,
                 timeoutMs: (Number(cfg.tbOffscreenApiTimeout) || 60) * 1000,
                 maxTokens: 600,
+                proxyHeaders: typeof getRequestHeaders === 'function' ? getRequestHeaders() : null,
             });
             raw = out.text;
         } else if ((cfg.tbOffscreenModel || 'current') === 'plugin') {
@@ -4149,7 +4188,8 @@ async function niRunOffscreenSimulation({ reason = 'manual', silent = false } = 
             if (!silent) toastr.warning(`后台推演没看懂模型回复：${parsed.reason}`);
             return { ok: false, reason: parsed.reason };
         }
-        if (!parsed.threads.length) {
+        const resolvedSubjects = Array.isArray(parsed.resolved) ? parsed.resolved : [];
+        if (!parsed.threads.length && !resolvedSubjects.length) {
             window.niTbSetOffscreenState?.({ lastRunNodeId: ctx.curNodeId, lastRunAt: now });
             if (!silent) toastr.info('这轮没有值得记录的动向');
             return { ok: true, added: 0 };
@@ -4158,6 +4198,7 @@ async function niRunOffscreenSimulation({ reason = 'manual', silent = false } = 
             stageIdx: ctx.curStageIdx,
             nodeId: ctx.curNodeId,
             now,
+            resolvedSubjects,
         });
         window.niTbSetOffscreenState?.({ threads, lastRunNodeId: ctx.curNodeId, lastRunAt: now });
         niRenderOffscreenThreads();
@@ -4448,22 +4489,14 @@ const _vecQueue = new PersistedRateQueue({
 // ============================================================
 // 角色/阶段概括与清洗共用每分钟限速；实际并发由 apiConcurrency 和 ApiSemaphore 共同限制
 async function niAcquireApiRateSlot(signal = null) {
-    if (!signal) {
-        await _apiQueue.acquire();
-        return;
-    }
-    if (signal.aborted) throw new Error('请求已中止（超时或用户操作）');
-    let onAbort = null;
-    const abortPromise = new Promise((_, reject) => {
-        onAbort = () => reject(new Error('请求已中止（超时或用户操作）'));
-        signal.addEventListener('abort', onAbort, { once: true });
-    });
+    if (signal?.aborted) throw new Error('请求已中止（超时或用户操作）');
     try {
-        await Promise.race([_apiQueue.acquire(), abortPromise]);
-    } finally {
-        if (onAbort) signal.removeEventListener('abort', onAbort);
+        await _apiQueue.acquire(signal);
+    } catch (e) {
+        if (signal?.aborted) throw new Error('请求已中止（超时或用户操作）');
+        throw e;
     }
-    if (signal.aborted) throw new Error('请求已中止（超时或用户操作）');
+    if (signal?.aborted) throw new Error('请求已中止（超时或用户操作）');
 }
 
 // 手动触发：角色概括
@@ -4753,17 +4786,48 @@ function niResolveCharCanonStage(plan = null, cfg = extension_settings[EXT_NAME]
 
 function niBuildCharInjectionText(plan = null) {
     const charLines = [];
+    const compactIndexLines = [];
     const cfgForCanon = extension_settings[EXT_NAME] || {};
     const canonStageIdx = niResolveCharCanonStage(plan, cfgForCanon);
     if (S.characters.length) {
         const userSubCfg = niGetUserSubConfig();
+        // 当启用且未退场的角色数量较多（>8人）时，开启「场景在场分层」：
+        // 最近 4 轮对话、当前节点、偏差约束中提及的角色及主角/用户代入角色发完整人设；
+        // 其余未在场配角压成一行极简索引，避免每回合烧数千 Token 且防止无关 NPC 空降串戏。
+        const eligibleChars = [];
         S.characters.forEach((c, idx) => {
-            if (!c.name) return;
+            if (!c?.name) return;
             if (c.enabled === false) return;
-            // C：到了退场阶段就不再把这个人当活人注入
             if (niIsCharExited(c, canonStageIdx)) return;
             if (niIsUserSubReplaceSelectedChar(idx, userSubCfg)) return;
+            eligibleChars.push({ c, idx });
+        });
+        let sceneHaystack = '';
+        const useSceneLayering = eligibleChars.length > 8;
+        if (useSceneLayering) {
+            const chatArr = getContext?.()?.chat || (typeof chat !== 'undefined' && Array.isArray(chat) ? chat : []);
+            const recentText = chatArr.slice(-4).map(m => String(m?.mes || '')).join('\n');
+            const curNodeText = `${plan?.curTbNode?.title || ''} ${plan?.curTbNode?.body || ''}`;
+            const devText = niGetDeviationGuideText({ preferUI: true }).trim();
+            sceneHaystack = `${recentText}\n${curNodeText}\n${devText}`;
+        }
+        eligibleChars.forEach(({ c, idx }) => {
             const isUserSubPlayChar = niIsUserSubSelectedChar(idx, userSubCfg) && niIsUserSubPlayMode(userSubCfg);
+            const isMainRole = String(c.role || '').includes('主角');
+            const isInScene = !useSceneLayering
+                || isUserSubPlayChar
+                || isMainRole
+                || !sceneHaystack.trim()
+                || niCollectCharNames(c).some(name => name && sceneHaystack.includes(name));
+            if (!isInScene) {
+                const relShort = niNormalizeRelationRows(c.relations2).length > 0
+                    ? niFormatRelationsForStage(c.relations2, canonStageIdx)
+                    : String(c.relations || '').slice(0, 36);
+                const idShort = String(c.identity || '').slice(0, 36);
+                const brief = [c.role || '配角', idShort, relShort].filter(Boolean).join('｜');
+                compactIndexLines.push(`· ${c.name}（${brief}）`);
+                return;
+            }
             const lines = isUserSubPlayChar
                 ? [`[用户扮演原著角色资料：<user>（原著角色：${c.name}；${c.role || '其他'}）]`]
                 : [`[原著角色NPC：${c.name}（${c.role || '其他'}）]`];
@@ -4805,14 +4869,19 @@ function niBuildCharInjectionText(plan = null) {
             if (lines.length > 1) charLines.push(lines.join('\n'));
         });
     }
-    if (!charLines.length) return '';
+    if (!charLines.length && !compactIndexLines.length) return '';
     const userSubCfg = niGetUserSubConfig();
     const charIntro = userSubCfg.userSubEnabled
         ? (niIsUserSubPlayMode(userSubCfg)
             ? '说明：以下为原著角色资料。标记为“用户扮演原著角色资料：<user>”的条目属于 <user> 的既有身份与人物基础，不是独立NPC；其他角色仍作为NPC演绎。'
             : '说明：以下原著角色NPC资料。已由“用户代入角色”映射到 <user> 的原著角色不会在此处作为独立NPC发送；其他角色仍作为NPC演绎。')
         : '说明：以下原著角色默认作为故事中的独立NPC处理，不默认等同于 <user>；不要把原著角色经历、剧情事件、身份关系或原著角色曾经做出的选择自动映射到 <user>。';
-    return `[原著角色人设]\n${charIntro}\n\n${charLines.join('\n\n')}\n[/原著角色人设]`;
+    const sections = [];
+    if (charLines.length) sections.push(charLines.join('\n\n'));
+    if (compactIndexLines.length) {
+        sections.push(`[本阶段其他在册角色（未在当前场景，仅作人物存在索引，勿强行空降）]\n${compactIndexLines.join('\n')}`);
+    }
+    return `[原著角色人设]\n${charIntro}\n\n${sections.join('\n\n')}\n[/原著角色人设]`;
 }
 
 /**
@@ -4941,10 +5010,14 @@ function niOnboardDismissed() {
 
 function niOnboardSteps() {
     const chunkCount = Array.isArray(S.chunks) ? S.chunks.length : 0;
+    const hasImported = chunkCount > 0
+        || S.cleanDone === true
+        || (Array.isArray(S.chunkStatus) && S.chunkStatus.length > 0)
+        || (Array.isArray(S.chunkResults) && S.chunkResults.length > 0);
     const hasVector = S.vecDone === true
         || Object.values(S.stageVecDone || {}).some(v => v === true);
     return [
-        { label: '导入章节', done: chunkCount > 0, page: 'process' },
+        { label: '导入章节', done: hasImported, page: 'process' },
         { label: '清洗正文', done: S.cleanDone === true, page: 'process' },
         { label: '拆分阶段', done: (Number(S.stageMapN) || 0) > 0, page: 'stage' },
         { label: '写入向量', done: hasVector, page: 'stage' },
@@ -5103,7 +5176,9 @@ async function onPromptReady(eventData) {
                 });
                 if (recallText.trim()) {
                     niClearVectorRecallError();
-                    const vecContent = `[小说原著相关片段·向量召回]\n${recallText}\n[/小说原著相关片段·向量召回]`;
+                    const hasDev = !!(niGetDeviationGuideText({ preferUI: true }).trim());
+                    const devPriorityHint = hasDev ? '（若以下原著片段与当前剧情偏差约束冲突，以当前对话与偏差约束为最高现实）\n' : '';
+                    const vecContent = `[小说原著相关片段·向量召回]\n${devPriorityHint}${recallText}\n[/小说原著相关片段·向量召回]`;
                     doInject(`${EXT_NAME}_vec`, vecContent, vecPos, vecDepth, vecRole);
                 } else {
                     const vecErr = niGetVectorRecallError();
@@ -7197,11 +7272,12 @@ $app.on('click', '#ni-inj-preview-open', (ev) => {
     eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, (eventData) => {
         const p = onPromptReady(eventData);
         if (p && typeof p.catch === 'function') {
-            p.catch(e => {
+            return p.catch(e => {
                 console.error('[NI] 上下文注入失败:', e);
                 try { niLogIssue('上下文注入', e?.message || String(e)); } catch { /* 忽略日志本身的问题 */ }
             });
         }
+        return p;
     });
     eventSource.makeLast?.(event_types.CHAT_COMPLETION_PROMPT_READY, niFinalUserSubPromptRewrite);
     eventSource.makeLast?.(event_types.MESSAGE_RECEIVED, niPostprocessUserSubMessage);
@@ -7232,52 +7308,9 @@ $app.on('click', '#ni-inj-preview-open', (ev) => {
 // ============================================================
 
 // 面板内临时状态：{ slotId: { label, chunkSet: Set<chunkIdx> } }
-// ── niSaveSettings / syncSettingsToUI 补丁 ───────────────────
-// 在插件已有的 niSaveSettings / syncSettingsToUI 之后追加穿书字段同步
-
-const _niSaveSettingsOrig = window.niSaveSettings;
-window.niSaveSettings = function () {
-    if (typeof _niSaveSettingsOrig === 'function') _niSaveSettingsOrig();
-    const cfg = extension_settings[EXT_NAME];
-    if (cfg.pluginEnabled !== false) {
-        cfg.transBookMode = document.getElementById('ni-tb-chk')?.checked ?? cfg.transBookMode;
-    }
-    cfg.tbAdvancePrompt  = document.getElementById('ni-tb-advance-prompt')?.value || cfg.tbAdvancePrompt;
-    cfg.tbInferPrompt    = document.getElementById('ni-tb-infer-prompt')?.value   || cfg.tbInferPrompt;
-    cfg.tbOngoingPrompt  = document.getElementById('ni-tb-ongoing-prompt')?.value || cfg.tbOngoingPrompt;
-    cfg.tbDisplayStatusbar = document.getElementById('ni-tb-display-statusbar')?.checked ?? cfg.tbDisplayStatusbar;
-    cfg.tbDisplayPopup     = document.getElementById('ni-tb-display-popup')?.checked     ?? cfg.tbDisplayPopup;
-    cfg.tbLightRecallMode  = document.getElementById('ni-tb-light-recall-mode')?.checked ?? cfg.tbLightRecallMode;
-    cfg.tbImmersionMode    = document.getElementById('ni-tb-immersion-mode')?.checked ?? cfg.tbImmersionMode;
-    cfg.tbImmersionPrompt  = document.getElementById('ni-tb-immersion-prompt')?.value || cfg.tbImmersionPrompt || TB_DEFAULT_IMMERSION_PROMPT;
-};
-
-// syncSettingsToUI 补丁：切换到设置页时将穿书字段同步到 UI
-const _niSyncSettingsToUIOrig = window.syncSettingsToUI || syncSettingsToUI;
-const _niSyncSettingsToUIPatched = function () {
-    if (typeof _niSyncSettingsToUIOrig === 'function') _niSyncSettingsToUIOrig();
-    const cfg = extension_settings[EXT_NAME] || {};
-    const chk = document.getElementById('ni-tb-chk');
-    if (chk) niSyncTransBookToggleUI();
-    const advEl = document.getElementById('ni-tb-advance-prompt');
-    if (advEl) advEl.value = cfg.tbAdvancePrompt || TB_DEFAULT_ADVANCE_PROMPT;
-    const inferEl = document.getElementById('ni-tb-infer-prompt');
-    if (inferEl) inferEl.value = cfg.tbInferPrompt || TB_DEFAULT_INFER_PROMPT;
-    const ongoingEl = document.getElementById('ni-tb-ongoing-prompt');
-    if (ongoingEl) ongoingEl.value = cfg.tbOngoingPrompt || TB_DEFAULT_ONGOING_PROMPT;
-    const statusbarChkSync = document.getElementById('ni-tb-display-statusbar');
-    if (statusbarChkSync) statusbarChkSync.checked = !!cfg.tbDisplayStatusbar;
-    const popupChkSync = document.getElementById('ni-tb-display-popup');
-    if (popupChkSync) popupChkSync.checked = !!cfg.tbDisplayPopup;
-    const lightRecallModeChkSync = document.getElementById('ni-tb-light-recall-mode');
-    if (lightRecallModeChkSync) lightRecallModeChkSync.checked = !!cfg.tbLightRecallMode;
-    const immersionModeChkSync = document.getElementById('ni-tb-immersion-mode');
-    if (immersionModeChkSync) immersionModeChkSync.checked = !!cfg.tbImmersionMode;
-    const immersionPromptEl = document.getElementById('ni-tb-immersion-prompt');
-    if (immersionPromptEl) immersionPromptEl.value = cfg.tbImmersionPrompt || TB_DEFAULT_IMMERSION_PROMPT;
-    if (typeof niSyncGlobalPromptSourceUI === 'function') niSyncGlobalPromptSourceUI(cfg);
-};
-window.syncSettingsToUI = _niSyncSettingsToUIPatched;
+// 穿书字段同步已合并回主 niSaveSettings / syncSettingsToUI，保持 window 引用一致。
+window.niSaveSettings = niSaveSettings;
+window.syncSettingsToUI = syncSettingsToUI;
 
 // ── onPromptReady 补丁：注入穿书开场/推进/持续/沉浸提示词 ─────
 // 直接在 CHAT_COMPLETION_PROMPT_READY 上追加一个独立监听
@@ -7347,6 +7380,8 @@ jQuery(document).ready(function () {
             // 但「当前阶段全量直注」已经把整个阶段的剧情发出去时，持续提示词里的
             // {B_BODY} 就是同一段节点正文，会注入第二次——这时跳过持续提示词。
             if (niTbFullStageInjectionCoversCurrentNode()) {
+                // 整阶段直注跳过重复的持续节点提示词，但仍保留独立的沉浸防剧透约束。
+                _inject(`${EXT_NAME}_tb_ongoing`, immersionAppend);
                 return;
             }
             // 节点必须走归档进度推导（niTbGetInjectionNode）：锚点 tbCurIdx 不随
@@ -7425,6 +7460,7 @@ jQuery(document).ready(function () {
                 nodeTitle: ctx.curNode.title || '',
                 nodeText: ctx.curNode.body || ctx.curNode.text || '',
                 recentChat: niCollectAutoAdvanceChat(),
+                deviationSummary: niGetDeviationGuideText({ preferUI: true }).trim(),
                 prompt: cfg.tbAutoAdvancePrompt || NI_DEFAULT_ADVANCE_JUDGE_PROMPT,
             });
 

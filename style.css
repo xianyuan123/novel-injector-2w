@@ -5478,3 +5478,13 @@ mark.ni-hl {
     .ni-sp-size-row { flex-wrap: wrap; }
     .ni-sp-size-btn { margin-left: 0; width: 100%; justify-content: center; margin-top: 4px; }
 }
+
+/* 降低透明度/低性能环境降级：关闭高开销毛玻璃，避免长列表滚动掉帧 */
+@media (prefers-reduced-transparency: reduce) {
+  .ni-app *,
+  .ni-modal,
+  .ni-storybar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
