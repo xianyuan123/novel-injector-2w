@@ -70,6 +70,7 @@ jobs:
               "lib/cleaning-system.js",
               "lib/injection-system.js",
               "lib/knowledge-matrix.js",
+              "lib/novel-fidelity.js",
               "lib/offscreen-system.js",
               "lib/prompts.js",
               "lib/storage-system.js",

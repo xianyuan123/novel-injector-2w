@@ -323,15 +323,15 @@
 }
 
 /* ---- Pages ----*/
-.ni-page { display: none; flex-direction: column; gap: 10px; padding-bottom: 10px; }
+.ni-page { display: none; flex-direction: column; gap: 12px; padding-bottom: 12px; }
 .ni-page.on { display: flex; }
 
 /* ---- Card ----*/
 .ni-card {
   background: var(--color-background-primary);
   border: .5px solid var(--color-border-tertiary);
-  border-radius: 4px;
-  padding: 8px 13px;
+  border-radius: 10px;
+  padding: 12px 14px;
 }
 .ni-app.ni-surface-glass .ni-card {
   background: var(--ni-gradient-card-bg, var(--color-background-primary));
@@ -671,13 +671,12 @@
   background: var(--color-background-secondary);
   color: var(--color-text-primary);
 }
-/* ---- 设置面板内 超时 + 流式 同行布局 ----*/
+/* ---- 设置面板内 超时 + 流式 2×2 网格布局 ----*/
 .ni-stream-timeout-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 8px 10px;
   margin-bottom: 10px;
 }
 .ni-timeout-label {
@@ -688,9 +687,15 @@
   color: var(--color-text-secondary);
   cursor: default;
   white-space: nowrap;
+  min-width: 0;
 }
-.ni-timeout-label i { font-size: 13px; color: var(--color-text-tertiary); }
-.ni-stream-timeout-row .ni-kb-inp { padding-left: 0px; padding-right: 0px; }
+.ni-timeout-label i { font-size: 13px; color: var(--color-text-tertiary); flex-shrink: 0; }
+.ni-stream-timeout-row .ni-kb-inp {
+  width: 38px;
+  min-width: 34px;
+  padding: 2px 4px;
+  text-align: center;
+}
 #ni-app #ni-vec-batch-size {
   /* 以前 width:20px + appearance:none：下拉箭头被抹掉、两位数（16/20/32）被裁掉一半。
      现在留出足够宽度并保留原生箭头，用户看得出这里能点。 */
@@ -705,19 +710,19 @@
 .ni-icon-btn {
   width: var(--ni-ctl-h, 32px); height: var(--ni-ctl-h, 32px);
   min-height: var(--ni-ctl-h, 32px); padding: 0;
-  border-radius: 4px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center; justify-content: center;
-  border: .5px solid var(--color-border-secondary);
+  border: .5px solid transparent;
   background: transparent;
   cursor: pointer;
   color: var(--color-text-secondary);
   font-size: 16px;
-  transition: background .15s;
+  transition: background .15s, color .15s, border-color .15s;
   flex-shrink: 0;
 }
-.ni-icon-btn:hover { background: var(--color-background-secondary); }
-.ni-icon-btn.active { color: var(--ni-primary, #A0445E); border-color: var(--ni-primary-focus, #B8336A); background: var(--ni-primary-soft, #F5E6EC); }
+.ni-icon-btn:hover { background: var(--color-background-secondary); color: var(--color-text-primary); }
+.ni-icon-btn.active { color: var(--ni-primary, #A0445E); border-color: var(--ni-primary-border, rgba(160, 68, 94, .3)); background: var(--ni-primary-soft, #F5E6EC); }
 #ni-clean-cfg-btn,
 #ni-prompt-btn,
 #ni-style-cfg-btn,
@@ -733,14 +738,14 @@
 #ni-stage-prompt-btn,
 #ni-user-sub-cfg-btn,
 #ni-user-sub-prompt-btn {
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  min-height: 26px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
-  border: .5px solid var(--color-border-secondary);
-  border-radius: 4px;
-  background: var(--color-background-primary);
+  border: .5px solid transparent;
+  border-radius: 7px;
+  background: transparent;
 }
 #ni-clean-cfg-btn:hover,
 #ni-prompt-btn:hover,
@@ -758,6 +763,7 @@
 #ni-user-sub-cfg-btn:hover,
 #ni-user-sub-prompt-btn:hover {
   background: var(--color-background-secondary);
+  color: var(--color-text-primary);
 }
 #ni-dev-cfg-btn { margin-left: auto; }
 
@@ -5486,5 +5492,242 @@ mark.ni-hl {
   .ni-storybar {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* ============================================
+   极简 UI 重构：分段控制器 / 折叠胶囊 / 预算与还原增强
+   ============================================ */
+
+/* 页内 3 段式极简分段控制器（iOS / 现代药丸风） */
+.ni-page-seg.ni-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  border: .5px solid var(--color-border-tertiary);
+  background: var(--color-background-secondary);
+  box-sizing: border-box;
+}
+.ni-page-seg .ni-seg-btn {
+  justify-content: center;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: transparent;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ni-page-seg .ni-seg-btn + .ni-seg-btn {
+  border-left: none;
+}
+.ni-page-seg .ni-seg-btn:hover:not(.on) {
+  background: var(--color-background-tertiary);
+  color: var(--color-text-primary);
+}
+.ni-page-seg .ni-seg-btn.on {
+  background: var(--ni-primary, #A0445E);
+  color: var(--ni-primary-on, #fff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+}
+
+.ni-seg-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ni-seg-pane[hidden] {
+  display: none !important;
+}
+
+/* 36px 呼吸感单行状态胶囊 */
+.ni-card.ni-capsule {
+  padding: 0;
+  overflow: hidden;
+}
+.ni-capsule-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 14px;
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s ease;
+}
+.ni-capsule-head:hover {
+  background: var(--color-background-secondary);
+}
+.ni-capsule-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  flex-shrink: 0;
+}
+.ni-capsule-title i {
+  font-size: 14px;
+  color: var(--ni-primary, #A0445E);
+}
+.ni-capsule-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.ni-capsule-chev {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--color-text-tertiary);
+  transition: transform .2s ease;
+}
+.ni-capsule-head[aria-expanded="true"] .ni-capsule-chev {
+  transform: rotate(180deg);
+}
+.ni-capsule-body {
+  padding: 10px 14px 12px;
+  border-top: .5px solid var(--color-border-tertiary);
+}
+.ni-capsule-body[hidden] {
+  display: none !important;
+}
+
+/* 黄金预算档位按钮组 */
+.ni-budget-row.ni-budget-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ni-budget-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 8px;
+  border: .5px solid var(--color-border-secondary);
+  background: var(--color-background-secondary);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.ni-budget-btn:hover:not(.on) {
+  color: var(--color-text-primary);
+  border-color: var(--ni-primary-border, #DDB5C0);
+}
+.ni-budget-btn.on,
+.ni-budget-btn[aria-pressed="true"] {
+  background: var(--ni-primary, #A0445E);
+  border-color: var(--ni-primary, #A0445E);
+  color: var(--ni-primary-on, #fff);
+}
+
+/* 原著还原增强开关 2 列网格 */
+.ni-fid-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ni-fid-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: .5px solid var(--color-border-tertiary);
+  background: var(--color-background-secondary);
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+  transition: border-color .15s ease;
+}
+.ni-fid-item:hover {
+  border-color: var(--color-border-secondary);
+}
+.ni-fid-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--color-text-primary);
+  min-width: 0;
+  line-height: 1.35;
+}
+.ni-fid-label i {
+  font-size: 13px;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+/* 穿书提示词下拉选择行 */
+.ni-tb-pt-sel-row {
+  margin-bottom: 8px;
+}
+#ni-tb-pb [data-tb-pt-panel][hidden] {
+  display: none !important;
+}
+
+/* 伏笔雷达 / 核心关系网 / 前作遗产包内部排版 */
+.ni-foreshadow-list,
+.ni-relgraph-preview {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ni-prequel-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.ni-prequel-actions .ni-btn-inline {
+  min-width: 0;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+/* 窄侧栏（320~420px）精细适配：注入行改 2 列不截断下拉文字 */
+@container ni-app (max-width: 420px) {
+  .ni-inj-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ni-inj-row > div:empty {
+    display: none;
+  }
+  .ni-budget-row.ni-budget-preset-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ni-fid-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .ni-inj-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ni-inj-row > div:empty {
+    display: none;
   }
 }

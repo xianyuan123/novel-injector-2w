@@ -169,6 +169,20 @@ import {
 } from './lib/char-canon.js';
 import { niCollectHealthChecks, niRenderHealthReport } from './lib/health-system.js';
 import { niBuildKnowledgeMatrix, niRenderKnowledgeMatrix } from './lib/knowledge-matrix.js';
+import {
+    NI_BUDGET_PRESETS,
+    niApplyBudgetPreset,
+    niExtractForeshadows,
+    niBuildForeshadowInjectionText,
+    niBuildSpacetimeAnchorText,
+    niExtractCharacterVoiceLines,
+    niBuildGlobalRelationGraphText,
+    niNormalizePrequelPack,
+    niDistillPrequelPackFromState,
+    niBuildPrequelInjectionText,
+    niBuildPrequelDraftPrompt,
+    niExtractPivotProseSlice,
+} from './lib/novel-fidelity.js';
 
 import {
     buildRechunkLayout,
@@ -421,6 +435,16 @@ const DEFAULT_SETTINGS = {
     futurePlotStages: NI_FUTURE_PLOT_STAGE_DEFAULT, // 往后看几个阶段（0 = 不预告后面的阶段）
     futurePlotNodes: NI_FUTURE_PLOT_NODES_DEFAULT,  // 每个阶段取前几个节点（0 = 该阶段全部节点）
     futurePlotIncludeCurrent: true,                // 当前阶段剩下的节点也算进预告
+    futurePlotSignpostMode: false,                 // 极简路标模式：后续节点只发标题+32字核心结果，省 90% Token
+    // 黄金预算档位 & 原著还原增强
+    budgetPreset: 'custom',                        // 'eco' | 'balanced' | 'deluxe' | 'custom'
+    fidForeshadowEnabled: true,                    // 伏笔雷达与时空坐标锚点
+    fidVoiceEnabled: true,                         // 角色原声台词零费用抽取
+    fidRelGraphEnabled: true,                      // 全局核心关系边表（防熟人装不认识）
+    fidPivotProseEnabled: true,                    // 名场面原著原文双轨回查
+    prequelTitle: '',                              // 前作书名/卷名
+    prequelText: '',                               // 前作遗产账本（JSON 或纯文本）
+    relGraphCustom: '',                            // 可选手写补充关系边表
     // 进度锚点：手动告诉插件「我演到哪个节点了」。普通模式没有穿书节点可锚定，
     // 全量直注与未来预告只能靠「最后一个开启的阶段」猜，这个锚点把猜变成确定。
     progressStageIdx: 0,   // 0 = 自动（普通模式取最后开启的阶段，穿书取当前节点）
@@ -876,6 +900,22 @@ function niSaveSettings({ scheduleAutosave = true } = {}) {
     );
     const includeCurEl = q('#ni-future-include-cur');
     if (includeCurEl) cfg.futurePlotIncludeCurrent = includeCurEl.checked !== false;
+    const signpostEl = q('#ni-future-signpost-chk');
+    if (signpostEl) cfg.futurePlotSignpostMode = signpostEl.checked === true;
+    const fidFsEl = q('#ni-fid-foreshadow-chk');
+    if (fidFsEl) cfg.fidForeshadowEnabled = fidFsEl.checked !== false;
+    const fidVoiceEl = q('#ni-fid-voice-chk');
+    if (fidVoiceEl) cfg.fidVoiceEnabled = fidVoiceEl.checked !== false;
+    const fidRelEl = q('#ni-fid-relgraph-chk');
+    if (fidRelEl) cfg.fidRelGraphEnabled = fidRelEl.checked !== false;
+    const fidPivotEl = q('#ni-fid-pivot-prose-chk');
+    if (fidPivotEl) cfg.fidPivotProseEnabled = fidPivotEl.checked !== false;
+    const preqTitleEl = q('#ni-prequel-title');
+    if (preqTitleEl) cfg.prequelTitle = preqTitleEl.value.trim();
+    const preqTextEl = q('#ni-prequel-text');
+    if (preqTextEl) cfg.prequelText = preqTextEl.value;
+    const relCustomEl = q('#ni-relgraph-custom');
+    if (relCustomEl) cfg.relGraphCustom = relCustomEl.value;
     cfg.novelLibraryPageSize = Math.max(1, Math.min(200,
         parseInt(q('#ni-lib-page-size')?.value ?? cfg.novelLibraryPageSize, 10) || DEFAULT_SETTINGS.novelLibraryPageSize
     ));
@@ -1358,6 +1398,24 @@ function syncSettingsToUI() {
     if (tbImmChk) tbImmChk.checked = !!cfg.tbImmersionMode;
     const tbImmEl = document.getElementById('ni-tb-immersion-prompt');
     if (tbImmEl) tbImmEl.value = cfg.tbImmersionPrompt || TB_DEFAULT_IMMERSION_PROMPT;
+    // 原著还原增强 & 预算档位同步
+    const signpostChk = q('#ni-future-signpost-chk');
+    if (signpostChk) signpostChk.checked = cfg.futurePlotSignpostMode === true;
+    const fidFsChk = q('#ni-fid-foreshadow-chk');
+    if (fidFsChk) fidFsChk.checked = cfg.fidForeshadowEnabled !== false;
+    const fidVoiceChk = q('#ni-fid-voice-chk');
+    if (fidVoiceChk) fidVoiceChk.checked = cfg.fidVoiceEnabled !== false;
+    const fidRelChk = q('#ni-fid-relgraph-chk');
+    if (fidRelChk) fidRelChk.checked = cfg.fidRelGraphEnabled !== false;
+    const fidPivotChk = q('#ni-fid-pivot-prose-chk');
+    if (fidPivotChk) fidPivotChk.checked = cfg.fidPivotProseEnabled !== false;
+    const preqTitleEl = q('#ni-prequel-title');
+    if (preqTitleEl) preqTitleEl.value = cfg.prequelTitle || '';
+    const preqTextEl = q('#ni-prequel-text');
+    if (preqTextEl) preqTextEl.value = cfg.prequelText || '';
+    const relCustomEl = q('#ni-relgraph-custom');
+    if (relCustomEl) relCustomEl.value = cfg.relGraphCustom || '';
+    if (typeof niRefreshFidelityUI === 'function') niRefreshFidelityUI(cfg);
     try {
         niUpdateProgressAnchorUI();
     } catch (e) {
@@ -4367,6 +4425,7 @@ function niBuildFuturePlotInjectionPayload(plan, cfg = extension_settings[EXT_NA
         startAfterNodeId: plan.curTbNode
             ? niPlotNodeId(plan.curTbNode)
             : (niGetProgressAnchorNodeId(cfg) || null),
+        signpostMode: cfg.futurePlotSignpostMode === true,
         getCompressedChunkText: chunkIdx => (S.chunkResults[chunkIdx] && S.chunkResults[chunkIdx].trim())
             ? S.chunkResults[chunkIdx]
             : (S.chunks[chunkIdx] || ''),
@@ -4784,6 +4843,99 @@ function niResolveCharCanonStage(plan = null, cfg = extension_settings[EXT_NAME]
     return niResolveProgressAnchorStageIdx(cfg) ?? 0;
 }
 
+function niGetCurrentPrequelPack(cfg = extension_settings[EXT_NAME] || {}) {
+    const raw = String(cfg?.prequelText || '').trim();
+    if (!raw) return null;
+    const pack = niNormalizePrequelPack(raw);
+    if (pack && !pack.title && cfg?.prequelTitle) pack.title = String(cfg.prequelTitle).trim();
+    return pack;
+}
+
+function niRenderForeshadowList() {
+    const listEl = q('#ni-foreshadow-list');
+    if (!listEl) return;
+    const cfg = extension_settings[EXT_NAME] || {};
+    const curStage = niResolveProgressAnchorStageIdx(cfg) || 0;
+    const items = niExtractForeshadows(S, curStage);
+    if (!items.length) {
+        listEl.innerHTML = '<div class="ni-desc" style="margin:0">暂未在清洗节点中检测到【伏笔】标签。清洗含伏笔的正文后会自动归集到这里。</div>';
+        return;
+    }
+    const statusLabel = { approaching: '临近收束', active: '活跃中', resolved: '已回收', future: '尚未埋设' };
+    listEl.innerHTML = items.map(it => `<div class="ni-fs-item is-${niEscAttr(it.status || 'active')}">
+      <span class="ni-fs-badge">${niEscHtml(statusLabel[it.status] || '活跃')}</span>
+      <span class="ni-fs-name">${niEscHtml(it.name)}</span>
+      <span class="ni-fs-meta">埋于第 ${it.plantedStage || '?'} 阶段${it.mentionStages?.length ? ` · 提及 ${it.mentionStages.join('/')}` : ''}</span>
+    </div>`).join('');
+}
+
+function niRenderRelGraphPreview() {
+    const el = q('#ni-relgraph-preview');
+    if (!el) return;
+    const cfg = extension_settings[EXT_NAME] || {};
+    const curStage = niResolveProgressAnchorStageIdx(cfg) || 0;
+    const txt = niBuildGlobalRelationGraphText(S, curStage, {
+        maxEdges: 18,
+        prequelPack: niGetCurrentPrequelPack(cfg),
+        customText: cfg.relGraphCustom || '',
+    });
+    el.textContent = txt || '（暂无可汇总的角色关系，清洗含人物关系的小说或填写下方补充边表后会自动生成）';
+}
+
+function niRefreshFidelityUI(cfg = extension_settings[EXT_NAME] || {}) {
+    // 1. 预算档位按钮高亮
+    const activePreset = String(cfg.budgetPreset || 'custom');
+    const row = q('#ni-budget-preset-row');
+    if (row) {
+        row.querySelectorAll('[data-ni-budget-preset]').forEach(btn => {
+            btn.classList.toggle('on', btn.getAttribute('data-ni-budget-preset') === activePreset);
+        });
+    }
+    // 2. 伏笔雷达胶囊摘要
+    const curStage = niResolveProgressAnchorStageIdx(cfg) || 0;
+    const fsItems = niExtractForeshadows(S, curStage);
+    const activeFs = fsItems.filter(it => it.status === 'active' || it.status === 'approaching');
+    const approachFs = fsItems.filter(it => it.status === 'approaching');
+    const fsSum = q('#ni-foreshadow-summary');
+    if (fsSum) {
+        fsSum.textContent = fsItems.length
+            ? `伏笔雷达 · ${activeFs.length} 活跃${approachFs.length ? ` · ${approachFs.length} 临近` : ''}`
+            : '伏笔雷达 · 0 条';
+    }
+    if (q('#ni-foreshadow-body') && !q('#ni-foreshadow-body').hidden) niRenderForeshadowList();
+    // 3. 前作遗产胶囊摘要
+    const preqPack = niGetCurrentPrequelPack(cfg);
+    const preqSum = q('#ni-prequel-summary');
+    if (preqSum) {
+        preqSum.textContent = preqPack
+            ? `前作遗产 · 已加载${preqPack.title ? `《${preqPack.title}》` : ''}`
+            : '前作遗产 · 未配置';
+    }
+    // 4. 核心关系网胶囊摘要
+    const relSum = q('#ni-relgraph-summary');
+    if (relSum) {
+        const relTxt = niBuildGlobalRelationGraphText(S, curStage, {
+            maxEdges: 18,
+            prequelPack: preqPack,
+            customText: cfg.relGraphCustom || '',
+        });
+        const edgeCount = relTxt ? (relTxt.match(/^· /gm) || []).length : 0;
+        relSum.textContent = edgeCount ? `核心关系网 · ${edgeCount} 条关系常驻` : '核心关系网 · 自动汇总';
+    }
+    if (q('#ni-relgraph-body') && !q('#ni-relgraph-body').hidden) niRenderRelGraphPreview();
+    // 5. 用户代入胶囊摘要
+    const subSum = q('#ni-user-sub-summary');
+    if (subSum) {
+        const subCfg = niGetUserSubConfig();
+        if (subCfg?.userSubEnabled) {
+            const targetChar = S.characters?.[subCfg.charIdx]?.name || '已选角色';
+            subSum.textContent = `用户代入 · ${targetChar}（${niIsUserSubPlayMode(subCfg) ? '扮演' : '替换'}）`;
+        } else {
+            subSum.textContent = '用户代入 · 未开启';
+        }
+    }
+}
+
 function niBuildCharInjectionText(plan = null) {
     const charLines = [];
     const compactIndexLines = [];
@@ -4866,6 +5018,11 @@ function niBuildCharInjectionText(plan = null) {
             if (identityText) lines.push(identityText);
             const knowText = niFormatKnowledgeForStage(c.knowledge, canonStageIdx);
             if (knowText) lines.push(`知情：${knowText}`);
+            // 零费用原著原声台词：只在场完整人设附带 2-3 句标志性对白，拉升角色神韵。
+            if (cfgForCanon.fidVoiceEnabled !== false) {
+                const voiceLines = niExtractCharacterVoiceLines(S, c, { maxLines: 3, maxTotalChars: 130 });
+                if (voiceLines.length) lines.push(`原声台词：${voiceLines.join(' / ')}`);
+            }
             if (lines.length > 1) charLines.push(lines.join('\n'));
         });
     }
@@ -5250,9 +5407,57 @@ async function onPromptReady(eventData) {
     }
 
     // ③ 角色人设注入（取文与「注入预览」共用 niBuildCharInjectionText，两边不会跑偏）
+    // KV Cache 保护：当启用且未退场角色 >8 人时，人设按最近 4 轮对话动态分层。
+    // 若仍拼进 messages[0]（charPos === 2），每轮会击穿整条前缀缓存；此时自动将动态人设改走聊天近尾（pos=1, depth=1），
+    // 而把静态不变的「前作遗产账本」与「全局核心关系边表」稳定留在 messages[0] 静态前缀。
+    const canonStageIdxForFid = niResolveCharCanonStage(stageInjectionPlan, cfg);
+    const prequelPackForFid = niGetCurrentPrequelPack(cfg);
+    if (prequelPackForFid) {
+        const prequelText = niBuildPrequelInjectionText(prequelPackForFid);
+        if (prequelText) doInject(`${EXT_NAME}_prequel`, prequelText, 2, 0, 0);
+    }
+    if (cfg.fidRelGraphEnabled !== false) {
+        const relGraphText = niBuildGlobalRelationGraphText(S, canonStageIdxForFid, {
+            maxEdges: 18,
+            prequelPack: prequelPackForFid,
+            customText: cfg.relGraphCustom || '',
+        });
+        if (relGraphText) doInject(`${EXT_NAME}_relgraph`, relGraphText, 2, 0, 0);
+    }
     const charContent = niBuildCharInjectionText(stageInjectionPlan);
     if (charContent) {
-        doInject(`${EXT_NAME}_char`, charContent, charPos, charDepth, charRole);
+        const eligibleCharCount = (S.characters || []).filter(c => c?.name && c.enabled !== false && !niIsCharExited(c, canonStageIdxForFid)).length;
+        const dynamicCharCacheSafe = eligibleCharCount > 8 && charPos === 2;
+        doInject(
+            `${EXT_NAME}_char`,
+            charContent,
+            dynamicCharCacheSafe ? 1 : charPos,
+            dynamicCharCacheSafe ? 1 : charDepth,
+            charRole,
+        );
+    }
+
+    // ③.5 原著还原动态尾注：时空坐标锚点 + 伏笔雷达 + 名场面原文双轨回查（统一放聊天近尾，不破坏前缀缓存）
+    if (cfg.fidForeshadowEnabled !== false) {
+        try {
+            const spacetimeText = niBuildSpacetimeAnchorText(S, canonStageIdxForFid, stageInjectionPlan?.curTbNode);
+            if (spacetimeText) doInject(`${EXT_NAME}_spacetime`, spacetimeText, 1, 1, 0);
+            const foreshadowText = niBuildForeshadowInjectionText(S, canonStageIdxForFid, {
+                maxItems: 4,
+                prequelPack: prequelPackForFid,
+            });
+            if (foreshadowText) doInject(`${EXT_NAME}_foreshadow`, foreshadowText, 1, 1, 0);
+        } catch (e) {
+            console.warn('[NI] 伏笔/时空锚点注入失败:', e);
+        }
+    }
+    if (cfg.fidPivotProseEnabled !== false && stageInjectionPlan?.curTbNode) {
+        try {
+            const pivotProse = niExtractPivotProseSlice(S, stageInjectionPlan.curTbNode, { maxChars: 750 });
+            if (pivotProse) doInject(`${EXT_NAME}_pivot_prose`, pivotProse, 1, 1, 0);
+        } catch (e) {
+            console.warn('[NI] 名场面原文回查失败:', e);
+        }
     }
 
     // ④ 世界设定注入
@@ -7195,6 +7400,160 @@ $app.on('click', '#ni-inj-preview-open', (ev) => {
     // 清除缓存
     $app.on('click', '#ni-clear-vec-btn', () => niClearVecCache());
     $app.on('click', '#ni-clear-all-btn', () => niClearAllData());
+
+    // ── 极简 UI 分段切换 + 折叠胶囊 + 原著还原增强交互 ──
+    $app.on('click', '.ni-seg[data-ni-seg-group] .ni-seg-btn', function() {
+        const $btn = jQuery(this);
+        const seg = $btn.attr('data-ni-seg');
+        const $bar = $btn.closest('.ni-seg[data-ni-seg-group]');
+        const $page = $bar.closest('.ni-page');
+        $bar.find('.ni-seg-btn').removeClass('on').attr('aria-selected', 'false');
+        $btn.addClass('on').attr('aria-selected', 'true');
+        $page.find('> [data-ni-seg-pane]').each(function() {
+            const match = jQuery(this).attr('data-ni-seg-pane') === seg;
+            this.hidden = !match;
+        });
+        niRefreshFidelityUI();
+    });
+
+    function niBindCapsuleToggle(toggleSel, bodySel, onOpen = null) {
+        $app.on('click', toggleSel, function() {
+            const body = q(bodySel);
+            if (!body) return;
+            const nextOpen = body.hidden;
+            body.hidden = !nextOpen;
+            this.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+            this.classList.toggle('open', nextOpen);
+            if (nextOpen && typeof onOpen === 'function') onOpen();
+        });
+    }
+    niBindCapsuleToggle('#ni-user-sub-toggle', '#ni-user-sub-body');
+    niBindCapsuleToggle('#ni-relgraph-toggle', '#ni-relgraph-body', () => niRenderRelGraphPreview());
+    niBindCapsuleToggle('#ni-foreshadow-toggle', '#ni-foreshadow-body', () => niRenderForeshadowList());
+    niBindCapsuleToggle('#ni-prequel-toggle', '#ni-prequel-body');
+
+    // 穿书 5 提示词下拉切换
+    $app.on('change', '#ni-tb-prompt-sel', function() {
+        const active = String(this.value || 'advance');
+        $app.find('[data-tb-pt-panel]').each(function() {
+            this.hidden = jQuery(this).attr('data-tb-pt-panel') !== active;
+        });
+    });
+
+    // 黄金预算档位切换
+    $app.on('click', '[data-ni-budget-preset]', function() {
+        const presetId = String(jQuery(this).attr('data-ni-budget-preset') || 'custom');
+        const cfg = extension_settings[EXT_NAME];
+        const patch = niApplyBudgetPreset(cfg, presetId);
+        Object.assign(cfg, patch);
+        if (presetId !== 'custom') {
+            sv('#ni-vec-inj-max-tokens', cfg.vecInjMaxTokens);
+            sv('#ni-recall-topk', cfg.recallTopK);
+            sv('#ni-vec-history-topk', cfg.vecHistoryTopK);
+            sv('#ni-plot-inj-max-tokens', cfg.plotInjMaxTokens);
+            sv('#ni-future-nodes', cfg.futurePlotNodes);
+        }
+        niSaveSettings();
+        niRefreshFidelityUI(cfg);
+        const label = NI_BUDGET_PRESETS[presetId]?.label || '自定义';
+        toastr?.success?.(`已切换预算档位：${label}`);
+    });
+
+    // 原著还原增强开关与手写文本框落盘
+    $app.on('change', '#ni-fid-foreshadow-chk, #ni-fid-voice-chk, #ni-fid-relgraph-chk, #ni-fid-pivot-prose-chk, #ni-future-signpost-chk', () => {
+        niSaveSettings();
+        niRefreshFidelityUI();
+    });
+    $app.on('change blur', '#ni-prequel-title, #ni-prequel-text, #ni-relgraph-custom', () => {
+        niSaveSettings();
+        niRefreshFidelityUI();
+    });
+
+    // 前作遗产包操作：蒸馏导出 / AI起草 / 导入 / 清空
+    $app.on('click', '#ni-prequel-btn-distill', () => {
+        const title = q('#ni-prequel-title')?.value?.trim() || S.novelKey || '前作';
+        const pack = niDistillPrequelPackFromState(S, title);
+        const jsonText = JSON.stringify(pack, null, 2);
+        const ta = q('#ni-prequel-text');
+        if (ta) ta.value = jsonText;
+        const cfg = extension_settings[EXT_NAME];
+        cfg.prequelTitle = pack.title || title;
+        cfg.prequelText = jsonText;
+        niSaveSettings();
+        niRefreshFidelityUI(cfg);
+        try {
+            const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `${(pack.title || 'prequel').replace(/[\\/:*?"<>|]/g, '_')}.ni-prequel.json`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        } catch (_) {}
+        toastr?.success?.('已将当前小说蒸馏为前作遗产包并导出 JSON');
+    });
+
+    $app.on('click', '#ni-prequel-btn-ai', async function() {
+        const btn = this;
+        const title = q('#ni-prequel-title')?.value?.trim() || '';
+        const outline = q('#ni-prequel-text')?.value?.trim() || '';
+        if (!title && !outline) {
+            toastr?.info?.('请先输入前作书名，或在下方粘贴大纲/百科简介');
+            return;
+        }
+        btn.disabled = true;
+        try {
+            const promptText = niBuildPrequelDraftPrompt(title || '前作', outline);
+            const raw = await callApiSeq([
+                { role: 'system', content: '你是原著前史提炼助手，请严格输出要求的前作遗产 JSON。' },
+                { role: 'user', content: promptText },
+            ], { responseLength: 1400 });
+            const normalized = niNormalizePrequelPack(raw);
+            const outText = normalized ? JSON.stringify(normalized, null, 2) : String(raw || '').trim();
+            const ta = q('#ni-prequel-text');
+            if (ta) ta.value = outText;
+            const cfg = extension_settings[EXT_NAME];
+            cfg.prequelTitle = normalized?.title || title;
+            cfg.prequelText = outText;
+            niSaveSettings();
+            niRefreshFidelityUI(cfg);
+            toastr?.success?.('已生成前作遗产账本，可直接核对微调');
+        } catch (e) {
+            console.warn('[NI] 生成前作遗产失败:', e);
+            toastr?.error?.(`生成前作遗产失败：${e?.message || e}`);
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    $app.on('click', '#ni-prequel-btn-import', () => q('#ni-prequel-file')?.click());
+    $app.on('change', '#ni-prequel-file', async function() {
+        const f = this.files?.[0];
+        this.value = '';
+        if (!f) return;
+        try {
+            const raw = await f.text();
+            const pack = niNormalizePrequelPack(raw);
+            const titleEl = q('#ni-prequel-title');
+            if (titleEl && pack?.title) titleEl.value = pack.title;
+            const ta = q('#ni-prequel-text');
+            if (ta) ta.value = pack ? JSON.stringify(pack, null, 2) : raw;
+            niSaveSettings();
+            niRefreshFidelityUI();
+            toastr?.success?.(`已导入前作遗产「${pack?.title || f.name}」`);
+        } catch (e) {
+            toastr?.error?.(`导入失败：${e?.message || e}`);
+        }
+    });
+
+    $app.on('click', '#ni-prequel-btn-clear', () => {
+        const titleEl = q('#ni-prequel-title');
+        const ta = q('#ni-prequel-text');
+        if (titleEl) titleEl.value = '';
+        if (ta) ta.value = '';
+        niSaveSettings();
+        niRefreshFidelityUI();
+        toastr?.info?.('已清空前作遗产');
+    });
 
     // ── 文风模块 ──
     // 设置面板开关
